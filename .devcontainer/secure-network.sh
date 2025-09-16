@@ -6,10 +6,22 @@ set -euo pipefail
 
 echo "Configuring container network security..."
 
+# Function to get network range from IP
+get_network_range() {
+    local ip="$1"
+    local subnet_size="${2:-24}"  # Default to /24
+    echo "$ip" | awk -F. -v subnet="$subnet_size" '{
+        if (subnet == 24) printf "%d.%d.%d.0/%d\n", $1, $2, $3, subnet
+        else if (subnet == 16) printf "%d.%d.0.0/%d\n", $1, $2, subnet
+        else printf "%s/32\n", $0
+    }'
+}
+
 # Configuration
 ALLOWED_SERVICES=(
     "github.com"
     "api.github.com"
+    "plugins.gradle.org"
     "registry.npmjs.org"
     "api.anthropic.com"
     "marketplace.visualstudio.com"
@@ -59,6 +71,26 @@ github_ranges=(
 for range in "${github_ranges[@]}"; do
     echo "  Adding GitHub range: $range"
     ipset add permitted-hosts "$range" 2>/dev/null || true
+done
+
+# Maven repos - use broader network ranges due to frequent IP changes
+for domain in "repo.maven.apache.org" "repo1.maven.org"; do
+    echo "Resolving $domain (using /24 networks)..."
+    ips=$(dig +noall +answer A "$domain" 2>/dev/null | awk '$4 == "A" {print $5}' || nslookup "$domain" 2>/dev/null | grep -A 10 "Name:" | grep "Address:" | awk '{print $2}' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$')
+    if [ -z "$ips" ]; then
+        echo "ERROR: Failed to resolve $domain"
+        exit 1
+    fi
+    
+    while read -r ip; do
+        if [[ ! "$ip" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]]; then
+            echo "ERROR: Invalid IP from DNS for $domain: $ip"
+            exit 1
+        fi
+        network=$(get_network_range "$ip" 24)
+        echo "Adding network $network for $domain"
+        ipset add permitted-hosts "$network" 2>/dev/null || true
+    done < <(echo "$ips")
 done
 
 # Detect container network configuration
