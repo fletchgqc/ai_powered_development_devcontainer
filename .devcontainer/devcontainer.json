@@ -32,6 +32,13 @@
       }
     }
   },
+  "features": {
+    "ghcr.io/devcontainers/features/java:1": {
+      "version": "21",
+      "installGradle": "true",
+      "jdkDistro": "tem"
+    }
+  },
   "remoteUser": "node",
   "mounts": [],
   "containerEnv": {
